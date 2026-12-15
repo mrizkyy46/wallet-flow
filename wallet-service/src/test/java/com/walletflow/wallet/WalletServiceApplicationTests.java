@@ -1,10 +1,10 @@
-package com.walletflow.transaction_service;
+package com.walletflow.wallet;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest
-class TransactionServiceApplicationTests {
+class WalletServiceApplicationTests {
 
 	@Test
 	void contextLoads() {

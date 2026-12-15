@@ -1,4 +1,4 @@
-package com.walletflow.wallet_service;
+package com.walletflow.wallet;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
