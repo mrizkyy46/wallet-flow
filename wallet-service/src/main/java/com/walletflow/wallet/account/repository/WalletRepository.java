@@ -1,4 +1,4 @@
-package com.walletflow.wallet.user.repository;
+package com.walletflow.wallet.account.repository;
 
 import com.walletflow.wallet.account.entity.Wallet;
 import org.springframework.data.jpa.repository.JpaRepository;

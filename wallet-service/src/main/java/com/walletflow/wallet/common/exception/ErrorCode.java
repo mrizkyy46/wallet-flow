@@ -12,6 +12,7 @@ public enum ErrorCode {
     EMAIL_ALREADY_EXIST(HttpStatus.CONFLICT, "Email already exist"),
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "User not found"),
     USER_INACTIVE(HttpStatus.FORBIDDEN, "User account is inactive"),
+    INVALID_PASSWORD_LENGTH(HttpStatus.BAD_REQUEST, "Password must not exceed 72 bytes"),
 
     //Wallet
     WALLET_NOT_FOUND(HttpStatus.NOT_FOUND, "Wallet not found"),

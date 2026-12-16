@@ -1,5 +1,6 @@
 package com.walletflow.wallet.config;
 
+import com.walletflow.wallet.security.TokenBlacklistValidator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -47,7 +48,8 @@ public class JwtConfig {
     public JwtDecoder jwtDecoder(
             RSAPublicKey publicKey,
             @Value("${jwt.issuer}") String issuer,
-            @Value("${jwt.audience}") String audience
+            @Value("${jwt.audience}") String audience,
+            TokenBlacklistValidator blacklistValidator
     ) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder
                 .withPublicKey(publicKey)
@@ -63,12 +65,21 @@ public class JwtConfig {
                                 && audiences.contains(audience)
                 );
 
-        decoder.setJwtValidator(
+        var standardValidator =
                 new DelegatingOAuth2TokenValidator<>(
                         issuerValidator,
                         audienceValidator
-                )
-        );
+                );
+
+        decoder.setJwtValidator(jwt -> {
+            var result = standardValidator.validate(jwt);
+
+            if (result.hasErrors()) {
+                return result;
+            }
+
+            return blacklistValidator.validate(jwt);
+        });
 
         return decoder;
     }
