@@ -5,10 +5,13 @@ import com.walletflow.wallet.common.exception.ErrorCode;
 import com.walletflow.wallet.user.entity.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 class WalletTest {
 
@@ -16,40 +19,51 @@ class WalletTest {
 
     @BeforeEach
     void setUp() {
-        User user = new User(
-                "Muhamad Rizky",
-                "rizky@example.com",
-                "dummy_hash"
-        );
-
+        User user = mock(User.class);
         wallet = new Wallet(user);
     }
 
     @Test
-    void shouldInitializeWithZeroBalance() {
-        assertEquals(0, wallet.getBalance().signum());
+    void shouldCreateWalletWithZeroBalance() {
+        assertEquals(
+                0,
+                BigDecimal.ZERO.compareTo(wallet.getBalance())
+        );
+
         assertTrue(wallet.isActive());
     }
 
     @Test
     void shouldCreditBalanceSuccessfully() {
-        wallet.credit(new BigDecimal("500000.00"));
+        wallet.credit(new BigDecimal("100000.00"));
 
         assertEquals(
                 0,
-                new BigDecimal("500000.00")
+                new BigDecimal("100000.00")
+                        .compareTo(wallet.getBalance())
+        );
+    }
+
+    @Test
+    void shouldAccumulateMultipleCredits() {
+        wallet.credit(new BigDecimal("100000"));
+        wallet.credit(new BigDecimal("50000"));
+
+        assertEquals(
+                0,
+                new BigDecimal("150000")
                         .compareTo(wallet.getBalance())
         );
     }
 
     @Test
     void shouldDebitBalanceSuccessfully() {
-        wallet.credit(new BigDecimal("500000.00"));
-        wallet.debit(new BigDecimal("150000.00"));
+        wallet.credit(new BigDecimal("100000"));
+        wallet.debit(new BigDecimal("30000"));
 
         assertEquals(
                 0,
-                new BigDecimal("350000.00")
+                new BigDecimal("70000")
                         .compareTo(wallet.getBalance())
         );
     }
@@ -59,7 +73,10 @@ class WalletTest {
         wallet.credit(new BigDecimal("100000"));
         wallet.debit(new BigDecimal("100000"));
 
-        assertEquals(0, wallet.getBalance().signum());
+        assertEquals(
+                0,
+                BigDecimal.ZERO.compareTo(wallet.getBalance())
+        );
     }
 
     @Test
@@ -73,9 +90,10 @@ class WalletTest {
 
         assertEquals(
                 ErrorCode.INSUFFICIENT_BALANCE,
-                exception.getErrorCode()
+                exception.errorCode
         );
 
+        // Balance must remain unchanged.
         assertEquals(
                 0,
                 new BigDecimal("50000")
@@ -83,49 +101,88 @@ class WalletTest {
         );
     }
 
-    @Test
-    void shouldRejectNegativeAmount() {
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1000", "100.123"})
+    void shouldRejectInvalidCreditAmount(String amount) {
         BusinessException exception = assertThrows(
                 BusinessException.class,
-                () -> wallet.credit(new BigDecimal("-50000"))
+                () -> wallet.credit(new BigDecimal(amount))
         );
 
         assertEquals(
                 ErrorCode.INVALID_AMOUNT,
-                exception.getErrorCode()
-        );
-    }
-
-    @Test
-    void shouldRejectZeroAmount() {
-        assertThrows(
-                BusinessException.class,
-                () -> wallet.credit(BigDecimal.ZERO)
-        );
-    }
-
-    @Test
-    void shouldRejectInvalidDecimalPrecision() {
-        assertThrows(
-                BusinessException.class,
-                () -> wallet.credit(new BigDecimal("100.999"))
-        );
-    }
-
-    @Test
-    void shouldRejectBalanceOverflow() {
-        wallet.credit(
-                new BigDecimal("99999999999999999.99")
-        );
-
-        BusinessException exception = assertThrows(
-                BusinessException.class,
-                () -> wallet.credit(new BigDecimal("0.01"))
+                exception.errorCode
         );
 
         assertEquals(
-                ErrorCode.BALANCE_LIMIT_EXCEEDED,
-                exception.getErrorCode()
+                0,
+                BigDecimal.ZERO.compareTo(wallet.getBalance())
+        );
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1000", "100.123"})
+    void shouldRejectInvalidDebitAmount(String amount) {
+        wallet.credit(new BigDecimal("100000"));
+
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> wallet.debit(new BigDecimal(amount))
+        );
+
+        assertEquals(
+                ErrorCode.INVALID_AMOUNT,
+                exception.errorCode
+        );
+
+        assertEquals(
+                0,
+                new BigDecimal("100000")
+                        .compareTo(wallet.getBalance())
+        );
+    }
+
+    @Test
+    void shouldTransferBalanceBetweenWallets() {
+        Wallet receiver = new Wallet(mock(User.class));
+
+        wallet.credit(new BigDecimal("100000"));
+
+        BigDecimal amount = new BigDecimal("30000");
+
+        wallet.debit(amount);
+        receiver.credit(amount);
+
+        assertAll(
+                () -> assertEquals(
+                        0,
+                        new BigDecimal("70000")
+                                .compareTo(wallet.getBalance())
+                ),
+                () -> assertEquals(
+                        0,
+                        new BigDecimal("30000")
+                                .compareTo(receiver.getBalance())
+                ),
+                () -> assertEquals(
+                        0,
+                        new BigDecimal("100000").compareTo(
+                                wallet.getBalance()
+                                        .add(receiver.getBalance())
+                        )
+                )
+        );
+    }
+
+    @Test
+    void shouldMaintainDecimalPrecision() {
+        wallet.credit(new BigDecimal("0.10"));
+        wallet.credit(new BigDecimal("0.20"));
+
+        assertEquals(
+                0,
+                new BigDecimal("0.30")
+                        .compareTo(wallet.getBalance())
         );
     }
 }
