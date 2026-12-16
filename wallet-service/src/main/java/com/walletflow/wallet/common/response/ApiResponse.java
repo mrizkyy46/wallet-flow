@@ -20,7 +20,7 @@ public record ApiResponse<T>(boolean success, String message, T data, String err
         return new ApiResponse<>(false, message, null, errorCode, null, Instant.now());
     }
 
-    public static ApiResponse<Void> validasionError(Map<String, String> errors) {
+    public static ApiResponse<Void> validationError(Map<String, String> errors) {
         return new ApiResponse<>(false, "Validation failed", null, "VALIDATION_ERROR", Map.copyOf(errors), Instant.now());
     }
 }
