@@ -4,6 +4,7 @@ import com.walletflow.wallet.account.entity.Wallet;
 import com.walletflow.wallet.account.repository.WalletRepository;
 import com.walletflow.wallet.common.exception.BusinessException;
 import com.walletflow.wallet.common.exception.ErrorCode;
+import com.walletflow.wallet.outbox.service.OutboxService;
 import com.walletflow.wallet.transaction.dto.TransactionCommand;
 import com.walletflow.wallet.transaction.dto.TransactionResponse;
 import com.walletflow.wallet.transaction.entity.TransactionType;
@@ -26,16 +27,18 @@ public class TransactionService {
 
     private final WalletRepository walletRepository;
     private final TransactionRepository transactionRepository;
-
     private final Map<TransactionType, TransactionStrategy> strategies;
+    private final OutboxService outboxService;
 
     public TransactionService(
             WalletRepository walletRepository,
             TransactionRepository transactionRepository,
-            List<TransactionStrategy> strategies
+            List<TransactionStrategy> strategies,
+            OutboxService outboxService
     ) {
         this.walletRepository = walletRepository;
         this.transactionRepository = transactionRepository;
+        this.outboxService = outboxService;
 
         this.strategies = strategies.stream()
                 .collect(Collectors.toUnmodifiableMap(
@@ -101,6 +104,8 @@ public class TransactionService {
 
         WalletTransaction savedTransaction =
                 transactionRepository.saveAndFlush(transaction);
+
+        outboxService.saveTransactionEvent(savedTransaction);
 
         return TransactionResponse.from(savedTransaction);
     }
