@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -43,6 +44,9 @@ class TransactionServiceIntegrationTest {
     @Autowired
     private TransactionRepository transactionRepository;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     @MockitoBean
     private OutboxService outboxService;
 
@@ -52,8 +56,14 @@ class TransactionServiceIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        sender = createUser("Sender");
+        String database = jdbcTemplate.queryForObject(
+                "SELECT current_database()",
+                String.class
+        );
 
+        assertEquals("wallet_test_db", database);
+
+        sender = createUser("Sender");
         User receiver = createUser("Receiver");
 
         Wallet source = new Wallet(sender);
@@ -76,9 +86,13 @@ class TransactionServiceIntegrationTest {
         );
     }
 
+    private String generateKey() {
+        return UUID.randomUUID().toString();
+    }
+
     private TransactionCommand transferCommand(
             String amount,
-            String idempotencyKey
+            String key
     ) {
         return new TransactionCommand(
                 sender.getId(),
@@ -86,39 +100,27 @@ class TransactionServiceIntegrationTest {
                 receiverWallet.getId(),
                 TransactionType.TRANSFER,
                 new BigDecimal(amount),
-                "Integration test transfer",
-                idempotencyKey
+                "Integration test",
+                key
         );
     }
 
-    private String generateKey() {
-        return UUID.randomUUID().toString();
-    }
+    private void assertBalance(UUID walletId, String expected) {
+        Wallet wallet = walletRepository.findById(walletId)
+                .orElseThrow();
 
-    private BigDecimal getBalance(UUID walletId) {
-        return walletRepository.findById(walletId)
-                .orElseThrow()
-                .getBalance();
-    }
-
-    private void assertBalance(
-            UUID walletId,
-            String expected
-    ) {
         assertEquals(
                 0,
                 new BigDecimal(expected)
-                        .compareTo(getBalance(walletId))
+                        .compareTo(wallet.getBalance())
         );
     }
 
     @Test
     void shouldTransferSuccessfully() {
-        TransactionCommand command =
-                transferCommand("30000", generateKey());
-
-        TransactionResponse response =
-                transactionService.process(command);
+        TransactionResponse response = transactionService.process(
+                transferCommand("30000", generateKey())
+        );
 
         assertNotNull(response.transactionId());
 
@@ -138,12 +140,11 @@ class TransactionServiceIntegrationTest {
     void shouldRejectInsufficientBalance() {
         String key = generateKey();
 
-        TransactionCommand command =
-                transferCommand("150000", key);
-
         BusinessException exception = assertThrows(
                 BusinessException.class,
-                () -> transactionService.process(command)
+                () -> transactionService.process(
+                        transferCommand("150000", key)
+                )
         );
 
         assertEquals(
@@ -167,11 +168,36 @@ class TransactionServiceIntegrationTest {
     }
 
     @Test
-    void shouldReturnExistingTransactionForDuplicateRequest() {
-        String key = generateKey();
+    void shouldRejectSelfTransfer() {
+        TransactionCommand command = new TransactionCommand(
+                sender.getId(),
+                senderWallet.getId(),
+                senderWallet.getId(),
+                TransactionType.TRANSFER,
+                new BigDecimal("30000"),
+                "Self transfer",
+                generateKey()
+        );
 
+        BusinessException exception = assertThrows(
+                BusinessException.class,
+                () -> transactionService.process(command)
+        );
+
+        assertEquals(
+                ErrorCode.SELF_TRANSFER_NOT_ALLOWED,
+                exception.errorCode
+        );
+
+        assertBalance(senderWallet.getId(), "100000");
+
+        verifyNoInteractions(outboxService);
+    }
+
+    @Test
+    void shouldReturnExistingTransactionForDuplicateRequest() {
         TransactionCommand command =
-                transferCommand("30000", key);
+                transferCommand("30000", generateKey());
 
         TransactionResponse first =
                 transactionService.process(command);
@@ -220,12 +246,11 @@ class TransactionServiceIntegrationTest {
 
     @Test
     void shouldRejectMissingIdempotencyKey() {
-        TransactionCommand command =
-                transferCommand("30000", null);
-
         BusinessException exception = assertThrows(
                 BusinessException.class,
-                () -> transactionService.process(command)
+                () -> transactionService.process(
+                        transferCommand("30000", null)
+                )
         );
 
         assertEquals(
@@ -300,16 +325,16 @@ class TransactionServiceIntegrationTest {
                     second.get(20, TimeUnit.SECONDS)
             );
 
-            long successCount = results.stream()
+            long successful = results.stream()
                     .filter("SUCCESS"::equals)
                     .count();
 
-            long failedCount = results.stream()
+            long rejected = results.stream()
                     .filter("INSUFFICIENT_BALANCE"::equals)
                     .count();
 
-            assertEquals(1, successCount);
-            assertEquals(1, failedCount);
+            assertEquals(1, successful);
+            assertEquals(1, rejected);
 
             assertBalance(senderWallet.getId(), "20000");
             assertBalance(receiverWallet.getId(), "80000");
@@ -331,10 +356,8 @@ class TransactionServiceIntegrationTest {
 
         CyclicBarrier barrier = new CyclicBarrier(2);
 
-        String key = generateKey();
-
         TransactionCommand command =
-                transferCommand("30000", key);
+                transferCommand("30000", generateKey());
 
         Callable<TransactionResponse> task = () -> {
             barrier.await(10, TimeUnit.SECONDS);
