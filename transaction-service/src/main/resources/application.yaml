@@ -45,12 +45,27 @@ spring:
       group-id: ${KAFKA_TRANSACTION_GROUP_ID}
       auto-offset-reset: earliest
       enable-auto-commit: false
-
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
+      properties:
+        isolation.level: read_committed
+
     listener:
       ack-mode: record
+
+    streams:
+      application-id: ${KAFKA_STREAMS_APPLICATION_ID}
+      auto-startup: true
+
+      properties:
+        processing.guarantee: exactly_once_v2
+        group.protocol: classic
+        num.stream.threads: 1
+        replication.factor: 1
+        commit.interval.ms: 1000
+        default.key.serde: org.apache.kafka.common.serialization.Serdes$StringSerde
+        default.value.serde: org.apache.kafka.common.serialization.Serdes$StringSerde
 
   data:
     redis:
@@ -86,3 +101,7 @@ app:
   kafka:
     topics:
       transaction-completed: ${KAFKA_TRANSACTION_TOPIC}
+      transaction-summary: ${KAFKA_SUMMARY_TOPIC}
+
+    groups:
+      transaction-summary: ${KAFKA_SUMMARY_GROUP_ID}
