@@ -104,6 +104,109 @@ services:
       timeout: 10s
       retries: 5
       start_period: 30s
+
+  wallet-service:
+    build:
+      context: ./wallet-service
+      dockerfile: ../Dockerfile
+
+    image: walletflow/wallet-service:1.0.0
+    container_name: walletflow-wallet-service
+    restart: unless-stopped
+
+    environment:
+      SERVER_PORT: 8080
+
+      WALLET_DB_HOST: postgres
+      WALLET_DB_PORT: 5432
+      WALLET_DB_NAME: ${WALLET_DB_NAME}
+
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TRANSACTION_TOPIC: ${KAFKA_TRANSACTION_TOPIC}
+
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+      JWT_EXPIRATION: ${JWT_EXPIRATION}
+
+      OUTBOX_POLL_INTERVAL: ${OUTBOX_POLL_INTERVAL:-2000}
+      OUTBOX_MAX_RETRY: ${OUTBOX_MAX_RETRY:-5}
+
+    ports:
+      - "127.0.0.1:8080:8080"
+
+    volumes:
+      - ./keys/private.pem:/keys/private.pem:ro
+      - ./keys/public.pem:/keys/public.pem:ro
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+    networks:
+      - walletflow-network
+
+
+  transaction-service:
+    build:
+      context: ./transaction-service
+      dockerfile: ../Dockerfile
+
+    image: walletflow/transaction-service:1.0.0
+    container_name: walletflow-transaction-service
+    restart: unless-stopped
+
+    environment:
+      SERVER_PORT: 8081
+
+      TRANSACTION_DB_HOST: postgres
+      TRANSACTION_DB_PORT: 5432
+      TRANSACTION_DB_NAME: ${TRANSACTION_DB_NAME}
+
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TRANSACTION_TOPIC: ${KAFKA_TRANSACTION_TOPIC}
+      KAFKA_TRANSACTION_GROUP_ID: ${KAFKA_TRANSACTION_GROUP_ID}
+      KAFKA_STREAMS_APPLICATION_ID: ${KAFKA_STREAMS_APPLICATION_ID}
+      KAFKA_SUMMARY_TOPIC: ${KAFKA_SUMMARY_TOPIC}
+      KAFKA_SUMMARY_GROUP_ID: ${KAFKA_SUMMARY_GROUP_ID}
+
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE}
+
+    ports:
+      - "127.0.0.1:8081:8081"
+
+    volumes:
+      - ./keys/public.pem:/keys/public.pem:ro
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+    networks:
+      - walletflow-network
+
 volumes:
   postgres_data:
   redis_data:
