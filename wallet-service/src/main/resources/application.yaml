@@ -3,7 +3,7 @@ spring:
     name: wallet-service
 
   config:
-    import: optional:file:../.env[.properties],optional:file:./.env[.properties]
+    import: "optional:file:../.env[.properties],optional:file:./.env[.properties]"
 
   datasource:
     url: jdbc:postgresql://${WALLET_DB_HOST}:${WALLET_DB_PORT}/${WALLET_DB_NAME}
@@ -46,6 +46,20 @@ spring:
       timeout: 2s
       connect-timeout: 2s
 
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+        delivery.timeout.ms: 15000
+        request.timeout.ms: 10000
+
 server:
   port: ${SERVER_PORT:8080}
 
@@ -69,3 +83,12 @@ jwt:
   expiration: ${JWT_EXPIRATION}
   private-key: file:../keys/private.pem
   public-key: file:../keys/public.pem
+
+app:
+  kafka:
+    topics:
+      transaction-completed: ${KAFKA_TRANSACTION_TOPIC}
+
+  outbox:
+    poll-interval: ${OUTBOX_POLL_INTERVAL:2000}
+    max-retry: ${OUTBOX_MAX_RETRY:5}
