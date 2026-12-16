@@ -38,6 +38,14 @@ spring:
     baseline-on-migrate: false
     clean-disabled: true
 
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD}
+      timeout: 2s
+      connect-timeout: 2s
+
 server:
   port: ${SERVER_PORT:8081}
 
@@ -54,3 +62,8 @@ logging:
   level:
     org.flywaydb: DEBUG
     org.springframework.boot.autoconfigure.flyway: DEBUG
+
+jwt:
+  issuer: ${JWT_ISSUER}
+  audience: ${JWT_AUDIENCE}
+  public-key: file:../keys/public.pem
