@@ -1,22 +1,105 @@
 # WalletFlow
 
-WalletFlow is a Java 21 and Spring Boot 4.2 backend for wallet top-ups and transfers. The wallet service commits balance changes and an outbox record together. The transaction service builds a ledger and one-minute summaries asynchronously. A successful HTTP response can arrive before the ledger updates.
+WalletFlow adalah aplikasi backend dompet digital untuk pendaftaran akun, isi saldo, dan transfer antarpengguna. Setiap transfer memperbarui saldo pengirim dan penerima dalam satu transaksi database. Layanan terpisah menerima peristiwa transaksi melalui Kafka untuk mencatat riwayat dan menghitung ringkasan.
 
-## Run locally
+**[Instalasi lokal](#instalasi-lokal) · [Demo transfer](#demo-transfer) · [Arsitektur](#arsitektur) · [Pengujian](#pengujian) · [Pemecahan masalah](#pemecahan-masalah)**
 
-Choose the commands for your shell at each step. Run all commands from the repository root after cloning.
+## Satu repositori, dua microservice
 
-| Platform | Shell | Container runtime |
+WalletFlow menggunakan **monorepo** untuk menyimpan kode kedua layanan, konfigurasi Docker, dan dokumentasi dalam satu repositori. Saat dijalankan, setiap layanan merupakan aplikasi Spring Boot tersendiri dengan proses build Maven, container, port, dan migrasi Flyway masing-masing. Docker Compose memudahkan kita menjalankan keduanya sekaligus. Jika hanya satu layanan yang berubah, kita bisa membangun ulang layanan tersebut secara terpisah.
+
+| Aspek | [wallet-service](./wallet-service) | [transaction-service](./transaction-service) |
 |---|---|---|
-| Linux | Bash or Zsh | Docker Engine with Compose v2 |
-| macOS | Zsh or Bash | Docker Desktop with Linux containers |
-| Windows | PowerShell | Docker Desktop with Linux containers |
+| Tanggung jawab | Memeriksa dan menjalankan transaksi | Mencatat transaksi yang selesai dan menghitung ringkasan |
+| Sumber data | Permintaan HTTP dari klien | Pesan Kafka dari outbox layanan dompet |
+| Database | `wallet_db` | `transaction_db` |
+| Swagger lokal | [API dompet · 8080](http://localhost:8080/swagger-ui/index.html) | [Pemantauan layanan · 8081](http://localhost:8081/swagger-ui/index.html) |
 
-Install Git and OpenSSL. Docker supplies Java and Maven for building the images. Install JDK 21 on the host only if you plan to run the [Maven tests](#tests).
+### wallet-service — Pengelolaan dompet
 
-### 1. Clone and configure
+**wallet-service** mengelola saldo terkini, memverifikasi identitas pengguna, menerbitkan JWT, serta memproses isi saldo dan transfer. Saat ada transfer, layanan ini mengunci kedua dompet, memeriksa `Idempotency-Key` untuk mencegah transaksi ganda, lalu memastikan saldo mencukupi. Perubahan saldo, catatan transaksi, dan pesan di tabel outbox disimpan dalam satu transaksi database. Proses latar belakang kemudian mengirim pesan tersebut ke Kafka.
 
-**Linux and macOS**
+### transaction-service — Riwayat dan ringkasan transaksi
+
+**transaction-service** mencatat transaksi yang sudah selesai ke buku besar (ledger). Sebelum mencatat, layanan memeriksa ID pesan untuk mencegah pencatatan ganda. Secara paralel, Kafka Streams mengelompokkan transaksi berdasarkan jenis dan interval satu menit. Proses lain membaca hasil agregasi dari Kafka dan menyimpannya di `transaction_db`.
+
+> **Saat mencoba transfer**
+> Saldo baru langsung terlihat melalui API dompet setelah transfer berhasil. Riwayat dan ringkasan bisa muncul beberapa detik kemudian karena pemrosesannya berlangsung secara asinkron. Untuk memeriksa hasilnya, jalankan kueri di `transaction_db` tanpa mengirim ulang transfer.
+
+## Arsitektur
+
+```mermaid
+flowchart TD
+    C[Klien] -->|HTTP| W[Layanan dompet]
+    W -->|Saldo dan outbox| D[(wallet_db)]
+    W -->|Pencabutan token| R[(Redis)]
+    D -->|Pesan tertunda| P[Pengirim pesan outbox]
+    P --> K[Kafka · transaksi selesai]
+    K --> L[Pencatat buku besar]
+    K --> S[Kafka Streams]
+    S --> Q[Kafka · ringkasan]
+    Q --> A[Penyimpan ringkasan]
+    L --> T[(transaction_db)]
+    A --> T
+    subgraph Wallet [wallet-service]
+        W
+        P
+    end
+    subgraph History [transaction-service]
+        L
+        S
+        A
+    end
+```
+
+Saat dijalankan secara lokal, kedua database berada di satu instans PostgreSQL 19. Tiap layanan mengelola tabelnya sendiri dan bertukar ID dompet serta ID transaksi melalui pesan Kafka.
+
+| Topik Kafka | Isi pesan |
+|---|---|
+| `wallet.transaction.completed` | Detail satu transaksi yang telah selesai untuk pencatatan di buku besar dan pengolahan oleh Kafka Streams |
+| `wallet.transaction.summary` | Jumlah transaksi dan total nominal terbaru per jenis transaksi untuk setiap interval waktu |
+
+Alamat bawaan Kafka adalah `kafka:29092` di jaringan Docker Compose dan `localhost:9092` dari komputer lokal.
+
+<details>
+<summary><strong>Lihat diagram relasi tabel (ERD)</strong></summary>
+
+```mermaid
+erDiagram
+    USERS ||--o| WALLETS : memiliki
+    WALLETS ||--o{ TRANSACTIONS : memulai
+    WALLETS o|--o{ TRANSACTIONS : menerima
+    TRANSACTIONS ||--o{ OUTBOX_EVENTS : menghasilkan
+    PROCESSED_EVENTS ||--o{ TRANSACTION_ENTRIES : mencatat
+    TRANSACTION_SUMMARIES {
+        timestamp window_start
+        timestamp window_end
+        string transaction_type
+        bigint total_transactions
+        decimal total_amount
+    }
+```
+
+Empat tabel pertama berada di `wallet_db`, sedangkan tiga tabel lainnya berada di `transaction_db`. Kombinasi waktu awal interval dan jenis transaksi menentukan identitas unik setiap ringkasan.
+
+</details>
+
+## Instalasi lokal
+
+Buka petunjuk sesuai sistem operasi pada setiap langkah. Setelah menyalin repositori, jalankan semua perintah dari direktori utama `wallet-flow`.
+
+| Sistem operasi | Shell | Lingkungan Docker |
+|---|---|---|
+| Linux | Bash atau Zsh | Docker Engine dengan Compose v2 |
+| macOS | Zsh atau Bash | Docker Desktop dengan container Linux |
+| Windows | PowerShell | Docker Desktop dengan container Linux |
+
+Siapkan Git dan OpenSSL. Docker menyediakan Java dan Maven saat membangun image. Instal JDK 21 di komputer jika ingin menjalankan [pengujian Maven](#pengujian) secara lokal.
+
+### 1. Salin repositori dan atur konfigurasi
+
+<details>
+<summary><strong>Linux dan macOS</strong></summary>
 
 ```bash
 git clone https://github.com/mrizkyy46/wallet-flow.git
@@ -24,7 +107,10 @@ cd wallet-flow
 [ -e .env ] || cp .env.example .env
 ```
 
-**Windows**
+</details>
+
+<details>
+<summary><strong>Windows</strong></summary>
 
 ```powershell
 git clone https://github.com/mrizkyy46/wallet-flow.git
@@ -32,13 +118,16 @@ Set-Location wallet-flow
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-In **.env**, replace POSTGRES_USER, POSTGRES_PASSWORD and REDIS_PASSWORD with local values. Keep wallet_db and transaction_db as the database names. Compose overrides the host addresses inside the network. On an existing PostgreSQL volume, keep the original credentials. The initialization script runs only on an empty volume.
+</details>
 
-### 2. Prepare JWT keys
+Di file `.env`, sesuaikan `POSTGRES_USER`, `POSTGRES_PASSWORD`, dan `REDIS_PASSWORD`. Pertahankan nama database `wallet_db` dan `transaction_db`. Docker Compose mengatur alamat layanan di jaringan internal. Jika memakai volume PostgreSQL lama, gunakan kredensial semula. Skrip inisialisasi hanya berjalan saat volume masih kosong.
 
-Generate a key pair for a fresh checkout. If you already have a pair, reuse it. If one file is missing, restore the pair before continuing.
+### 2. Siapkan pasangan kunci JWT
 
-**Linux and macOS**
+Buat pasangan kunci untuk instalasi baru. Jika sudah ada, gunakan kembali pasangan tersebut. Jika salah satu file hilang, pulihkan pasangan kunci sebelum melanjutkan.
+
+<details>
+<summary><strong>Linux dan macOS</strong></summary>
 
 ```bash
 (
@@ -51,152 +140,137 @@ Generate a key pair for a fresh checkout. If you already have a pair, reuse it. 
     chmod 644 keys/public.pem
   fi
   if [ ! -s keys/private.pem ] || [ ! -s keys/public.pem ]; then
-    echo "Restore the missing JWT key before starting Compose." >&2
+    echo "Pulihkan kunci JWT sebelum menjalankan Compose." >&2
     exit 1
   fi
 )
 ```
 
-**Windows**
+</details>
+
+<details>
+<summary><strong>Windows</strong></summary>
 
 ```powershell
 New-Item -ItemType Directory -Force keys | Out-Null
 if (!(Test-Path keys/private.pem) -and !(Test-Path keys/public.pem)) {
     openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out keys/private.pem
-    if ($LASTEXITCODE -ne 0) { throw "Key generation failed" }
+    if ($LASTEXITCODE -ne 0) { throw "Gagal membuat kunci" }
     openssl pkey -in keys/private.pem -pubout -out keys/public.pem
-    if ($LASTEXITCODE -ne 0) { throw "Public key export failed" }
+    if ($LASTEXITCODE -ne 0) { throw "Gagal mengekspor kunci publik" }
 }
 if (!(Test-Path keys/private.pem -PathType Leaf) -or !(Test-Path keys/public.pem -PathType Leaf)) {
-    throw "Missing JWT key file"
+    throw "File kunci JWT tidak ditemukan"
 }
 ```
 
-### 3. Build and start
+</details>
 
-**Linux and macOS**
+### 3. Bangun image dan jalankan layanan
+
+<details>
+<summary><strong>Linux dan macOS</strong></summary>
 
 ```bash
 docker compose config --quiet && docker compose build
 ```
 
-Check the mounted files as the application's own user. If either check fails, follow [Troubleshooting](#troubleshooting-and-shutdown) before starting the services.
+Periksa apakah pengguna yang menjalankan aplikasi di dalam container dapat membaca file kunci. Jika salah satu pemeriksaan gagal, lihat [pemecahan masalah](#pemecahan-masalah) sebelum menjalankan layanan.
 
 ```bash
-docker compose run --rm --no-deps --entrypoint sh wallet-service -c 'test -r /keys/private.pem && test -r /keys/public.pem' && echo "Wallet keys readable"
-docker compose run --rm --no-deps --entrypoint sh transaction-service -c 'test -r /keys/public.pem' && echo "Transaction key readable"
+docker compose run --rm --no-deps --entrypoint sh wallet-service -c 'test -r /keys/private.pem && test -r /keys/public.pem' && echo "Kunci wallet-service dapat dibaca"
+docker compose run --rm --no-deps --entrypoint sh transaction-service -c 'test -r /keys/public.pem' && echo "Kunci transaction-service dapat dibaca"
 ```
 
-Once both checks pass, start the stack.
+Setelah kedua pemeriksaan berhasil, jalankan semua container.
 
 ```bash
 docker compose up -d
 docker compose ps -a
 ```
 
-**Windows**
+</details>
+
+<details>
+<summary><strong>Windows</strong></summary>
 
 ```powershell
 docker compose config --quiet
-if ($LASTEXITCODE -ne 0) { throw "Check Compose configuration" }
+if ($LASTEXITCODE -ne 0) { throw "Periksa konfigurasi Compose" }
 docker compose up -d --build
 docker compose ps -a
 ```
 
-### 4. Verify startup
+</details>
 
-Wait for both Spring applications to start. Check both endpoints for **UP**.
+### 4. Periksa status layanan
 
-**Linux and macOS**
+Tunggu hingga kedua aplikasi Spring Boot selesai dijalankan. Pastikan kedua endpoint mengembalikan status **UP**.
+
+<details>
+<summary><strong>Linux dan macOS</strong></summary>
 
 ```bash
 curl -fsS http://localhost:8080/actuator/health
 curl -fsS http://localhost:8081/actuator/health
 ```
 
-**Windows**
+</details>
+
+<details>
+<summary><strong>Windows</strong></summary>
 
 ```powershell
 Invoke-RestMethod http://localhost:8080/actuator/health
 Invoke-RestMethod http://localhost:8081/actuator/health
 ```
 
-| Service | Swagger UI | Responsibility |
-|---|---|---|
-| wallet-service | [Port 8080](http://localhost:8080/swagger-ui/index.html) | Authentication, wallet balances and transfers |
-| transaction-service | [Port 8081](http://localhost:8081/swagger-ui/index.html) | Event processing and summaries. Swagger exposes management endpoints |
+</details>
 
-## Demo in Swagger
+## Demo transfer
 
-1. Register two accounts with POST /api/v1/auth/register. Use different emails and save the second account's data.walletId.
-2. Log in as the first user with POST /api/v1/auth/login. Paste data.accessToken into **Authorize** without the Bearer prefix.
-3. Call POST /api/v1/wallets/top-up with a fresh Idempotency-Key. Generate a key with `openssl rand -hex 16` on Linux or macOS. In PowerShell use `[guid]::NewGuid().ToString()`.
+Buka [Swagger UI untuk wallet-service](http://localhost:8080/swagger-ui/index.html). Gunakan dua akun baru agar saldo awal masing-masing nol.
 
-```json
-{"amount":100000,"description":"Demo deposit"}
-```
+### 1. Daftarkan pengirim dan penerima
 
-4. Call POST /api/v1/wallets/transfer with a different key. Replace the placeholder with the second wallet's UUID.
+Daftarkan dua akun dengan alamat email berbeda melalui `POST /api/v1/auth/register`. Simpan `data.walletId` milik penerima. Masuk sebagai pengirim melalui `POST /api/v1/auth/login`. Tempel nilai `data.accessToken` ke kolom **Authorize** tanpa awalan `Bearer`.
+
+### 2. Isi saldo pengirim
+
+Panggil `POST /api/v1/wallets/top-up` dengan `Idempotency-Key` baru. Untuk membuat nilai unik, jalankan `openssl rand -hex 16` di Linux atau macOS, atau `[guid]::NewGuid().ToString()` di PowerShell.
 
 ```json
-{"destinationWalletId":"<receiver-wallet-uuid>","amount":30000,"description":"Demo transfer"}
+{
+  "amount": 100000,
+  "description": "Demo isi saldo"
+}
 ```
 
-5. Repeat the identical transfer with the same key. Expect the original transaction ID. Change the amount with that key to get HTTP 409. Use a fresh key and amount 80000 to get HTTP 422 for insufficient funds.
-6. Check GET /api/v1/wallets/me/balance for each account with its own token. Starting from zero, the sender has 70000 and the receiver has 30000.
-7. Call POST /api/v1/auth/logout and retry GET /api/v1/auth/me with the revoked token. Expect HTTP 401.
+### 3. Kirim dana
 
-## Architecture
+Panggil `POST /api/v1/wallets/transfer` dengan **kunci baru**. Ganti nilai `destinationWalletId` dengan UUID dompet penerima. Simpan kunci ini untuk menguji permintaan berulang.
 
-```mermaid
-flowchart LR
-    C[Client] --> W[Wallet service]
-    W -->|Atomic write| D[(wallet_db)]
-    W -->|Revoked JWT IDs| R[(Redis)]
-    D -->|Pending events| P[Outbox publisher]
-    P --> K[Kafka completed topic]
-    K --> L[Ledger consumer]
-    K --> S[Kafka Streams]
-    S --> Q[Kafka summary topic]
-    Q --> A[Summary consumer]
-    A --> T[(transaction_db)]
-    L --> T
+```json
+{
+  "destinationWalletId": "<uuid-dompet-penerima>",
+  "amount": 30000,
+  "description": "Demo transfer"
+}
 ```
 
-PostgreSQL 19 hosts two databases. Each service owns its Flyway migrations. Kafka uses kafka:29092 inside Compose and localhost:9092 on the host by default. The default topics are wallet.transaction.completed and wallet.transaction.summary.
+### 4. Periksa hasil transfer
 
-### Data model
-
-```mermaid
-erDiagram
-    USERS ||--o| WALLETS : owns
-    WALLETS ||--o{ TRANSACTIONS : initiates
-    WALLETS o|--o{ TRANSACTIONS : receives
-    TRANSACTIONS ||--o{ OUTBOX_EVENTS : produces
-    PROCESSED_EVENTS ||--o{ TRANSACTION_ENTRIES : records
-    TRANSACTION_SUMMARIES {
-        timestamp window_start
-        timestamp window_end
-        string transaction_type
-        bigint total_transactions
-        decimal total_amount
-    }
-```
-
-The first four tables belong to wallet_db. The other three belong to transaction_db. Wallet and transaction IDs cross the service boundary in event payloads. Summaries are keyed by window start and transaction type.
-
-## Implementation guide
-
-| Topic | Where to look |
+| Skenario | Hasil yang diharapkan |
 |---|---|
-| Spring IoC and Java Streams | TransactionService injects a list of strategies and collects them into an immutable map keyed by transaction type. |
-| Concurrency | WalletRepository locks wallets in ID order. TransactionService checks the idempotency key within the database transaction. |
-| Native PostgreSQL | OutboxRepository uses FOR UPDATE SKIP LOCKED. ProcessedEventRepository deduplicates with ON CONFLICT. TransactionSummaryRepository updates a window only when the incoming count increases. |
-| Kafka Streams | TransactionStream aggregates by transaction type over one-minute windows with a 24-hour grace period. |
-| Redis and JWT | TokenBlacklistService stores revocations with a TTL based on token expiry plus 60 seconds. Balances are read from PostgreSQL. |
-| Containers | The shared Dockerfile uses a Maven build stage and a non-root Java runtime. Only wallet-service mounts the private key. |
+| Ulangi transfer dengan data dan kunci yang sama | ID transaksi tetap sama dan saldo hanya terpotong sekali |
+| Ubah nominal dengan kunci yang sama | HTTP 409 |
+| Kirim 80.000 dengan kunci baru | HTTP 422 karena saldo tidak cukup |
+| Panggil `GET /api/v1/wallets/me/balance` dengan token masing-masing pengguna | Pengirim **70.000** · Penerima **30.000** |
+| Panggil `POST /api/v1/auth/logout`, lalu akses `GET /api/v1/auth/me` dengan token yang sudah dicabut | HTTP 401 |
 
-Run this query in transaction_db after the demo. Windows may include earlier activity and a demo can span multiple minutes.
+### 5. Periksa ringkasan transaksi
+
+Jalankan kueri berikut di `transaction_db` setelah demo. Ringkasan bisa mencakup transaksi lain pada menit yang sama. Jika demo melewati pergantian menit, hasilnya dapat terbagi ke beberapa baris.
 
 ```sql
 SELECT window_start, window_end, transaction_type,
@@ -206,19 +280,30 @@ ORDER BY window_start DESC, transaction_type
 LIMIT 10;
 ```
 
-## Tests
+## Panduan implementasi
 
-Docker packaging skips test execution. Use local demo infrastructure only. Create wallet_test_db once from a SQL client connected to the postgres database as the configured owner.
+| Topik | Bagian kode yang dapat ditinjau |
+|---|---|
+| Spring IoC dan Java Stream | Spring menyuntikkan daftar strategi ke `TransactionService`. Java Stream mengubahnya menjadi `Map` yang tidak dapat diubah, dengan jenis transaksi sebagai kunci. |
+| Transaksi bersamaan | `WalletRepository` mengunci dompet berdasarkan urutan ID. `TransactionService` memeriksa kunci idempotensi dalam transaksi database yang sama. |
+| SQL native PostgreSQL | `OutboxRepository` menggunakan `FOR UPDATE SKIP LOCKED`. `ProcessedEventRepository` mencegah duplikasi dengan `ON CONFLICT`. `TransactionSummaryRepository` memperbarui ringkasan hanya jika jumlah transaksi bertambah. |
+| Kafka Streams | `TransactionStream` menghitung ringkasan per jenis transaksi setiap interval satu menit dengan toleransi keterlambatan data 24 jam. |
+| Redis dan JWT | `TokenBlacklistService` menyimpan informasi pencabutan token di Redis hingga 60 detik setelah token kedaluwarsa. Layanan membaca saldo dari PostgreSQL. |
+| Docker | Kedua layanan menggunakan satu `Dockerfile` dengan Maven pada tahap build dan pengguna non-root saat menjalankan Java. Hanya `wallet-service` yang memiliki akses ke kunci privat. |
+
+## Pengujian
+
+Proses build Docker melewati pengujian. Gunakan lingkungan lokal khusus demo. Sebelum menjalankan tes, hubungkan aplikasi klien SQL ke database `postgres` menggunakan akun pemilik database, lalu buat `wallet_test_db` satu kali.
 
 ```sql
 CREATE DATABASE wallet_test_db;
 ```
 
-From the repository root, run the wallet suite and the isolated Kafka Streams topology tests. The wallet integration suite persists test fixtures and mocks OutboxService. The topology tests run without a live Kafka broker. Use the Swagger demo and SQL query above to check actual event delivery.
+Dari direktori utama repositori, jalankan tes layanan dompet dan tes topologi Kafka Streams. Tes integrasi dompet menyimpan data uji dan menggunakan objek tiruan untuk `OutboxService`. Tes topologi berjalan tanpa broker Kafka aktif. Untuk memeriksa pengiriman pesan secara langsung, gunakan demo Swagger dan kueri ringkasan di atas.
 
-**Linux and macOS**
+**Linux dan macOS**
 
-Use the Maven wrappers through sh so that the scripts work even when the executable bit is missing.
+Jalankan Maven Wrapper melalui `sh` agar skrip tetap berjalan meskipun belum memiliki izin eksekusi.
 
 ```bash
 (cd wallet-service && sh ./mvnw clean test -Dspring.profiles.active=test)
@@ -231,32 +316,31 @@ Use the Maven wrappers through sh so that the scripts work even when the executa
 Push-Location wallet-service
 try {
     .\mvnw.cmd clean test "-Dspring.profiles.active=test"
-    if ($LASTEXITCODE -ne 0) { throw "Wallet tests failed" }
+    if ($LASTEXITCODE -ne 0) { throw "Pengujian dompet gagal" }
 } finally { Pop-Location }
 Push-Location transaction-service
 try {
     .\mvnw.cmd "-Dtest=TransactionStreamTest" test
-    if ($LASTEXITCODE -ne 0) { throw "Topology tests failed" }
+    if ($LASTEXITCODE -ne 0) { throw "Pengujian topologi gagal" }
 } finally { Pop-Location }
 ```
 
-## Troubleshooting and shutdown
+## Pemecahan masalah
 
-**JWT file permissions on Linux.** On a standard rootful Docker Engine without user namespace remapping, check the numeric user ID of the image. If it differs from your user ID, grant that user read access to the private key using the Linux ACL tool. Keep the private key out of Git and do not make it world-readable.
+**Izin baca kunci JWT di Linux.** Jika Docker Engine berjalan sebagai root tanpa pemetaan ulang namespace pengguna, periksa UID pengguna di dalam image. Jika berbeda dari UID lokal, gunakan ACL Linux untuk memberikan izin baca kunci privat kepada UID tersebut. Jangan memasukkan kunci privat ke Git atau memberikan izin baca kepada semua pengguna.
 
 ```bash
 app_uid=$(docker compose run --rm -T --no-deps --entrypoint id wallet-service -u) &&
   setfacl -m "u:${app_uid}:r" keys/private.pem
 ```
 
-Repeat both key checks. On rootless Docker or hosts using user namespace remapping, check the mapped host UID before changing permissions. On macOS, check that Docker Desktop can access the repository directory and that both key files are regular files.
+Ulangi kedua pemeriksaan kunci. Jika menggunakan Docker rootless atau pemetaan ulang namespace pengguna, periksa pemetaan UID ke host sebelum mengubah izin. Di macOS, pastikan Docker Desktop dapat mengakses direktori repositori dan kedua file kunci merupakan file biasa.
 
-**Common issues**
+**Kendala umum**
 
-- If a service restarts, inspect `docker compose logs --tail=150 wallet-service transaction-service`. Check .env and both PEM files before rebuilding.
-- If ports 8080 or 8081 are occupied, stop local IDE instances first.
-- If Swagger fails, check /v3/api-docs on the same port and verify that the container was rebuilt after dependency changes.
-- Run `docker compose down` to stop the demo and retain named volumes. Keep .env and private keys out of Git.
+- Jika layanan terus memulai ulang, periksa `docker compose logs --tail=150 wallet-service transaction-service`. Periksa `.env` dan kedua file PEM sebelum membangun ulang image.
+- Jika port 8080 atau 8081 sedang digunakan, hentikan aplikasi yang berjalan dari IDE.
+- Jika Swagger gagal dibuka, periksa `/v3/api-docs` pada port yang sama dan pastikan image sudah dibangun ulang setelah perubahan dependensi.
+- Untuk menghentikan demo tanpa menghapus volume data, jalankan `docker compose down`. Jangan masukkan `.env` atau kunci privat ke Git.
 
-This local assessment uses HTTP and a single Kafka broker. Use synthetic data only.
-
+Demo lokal ini menggunakan HTTP dan satu broker Kafka. Gunakan data fiktif selama pengujian.
