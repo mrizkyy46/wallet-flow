@@ -31,3 +31,19 @@ replay_pid*
 # JWT RSA Keys
 /keys/
 *.pem
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# VS Code
+.vscode/
+
+# Operating System
+.DS_Store
+Thumbs.db
+
+# Maven build
+**/target/
