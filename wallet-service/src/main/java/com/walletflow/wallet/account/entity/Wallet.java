@@ -1,6 +1,6 @@
-package com.walletflow.wallet.user.entity;
+package com.walletflow.wallet.account.entity;
 
-import com.walletflow.wallet.account.entity.WalletStatus;
+import com.walletflow.wallet.user.entity.User;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
