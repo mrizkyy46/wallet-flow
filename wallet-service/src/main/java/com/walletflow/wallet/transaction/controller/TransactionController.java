@@ -7,6 +7,9 @@ import com.walletflow.wallet.transaction.dto.TransactionResponse;
 import com.walletflow.wallet.transaction.dto.TransferRequest;
 import com.walletflow.wallet.transaction.entity.TransactionType;
 import com.walletflow.wallet.transaction.service.TransactionService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -19,10 +22,23 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/wallets")
 @RequiredArgsConstructor
+@Tag(
+        name = "03 - Transaction",
+        description = "Wallet top-up and fund transfer"
+)
 public class TransactionController {
 
     private final TransactionService transactionService;
 
+    @Operation(
+            summary = "Top up wallet balance",
+            description = """
+                Add funds to the authenticated user's wallet.
+
+                A unique Idempotency-Key header is required
+                to prevent duplicate transactions.
+                """
+    )
     @PostMapping("/top-up")
     public ResponseEntity<ApiResponse<TransactionResponse>> topUp(
             @AuthenticationPrincipal Jwt jwt,
@@ -53,9 +69,23 @@ public class TransactionController {
         );
     }
 
+    @Operation(
+            summary = "Transfer funds",
+            description = """
+                Transfer funds to another wallet.
+
+                Supports idempotency, balance validation
+                and pessimistic locking to prevent double spending.
+                """
+    )
     @PostMapping("/transfer")
     public ResponseEntity<ApiResponse<TransactionResponse>> transfer(
             @AuthenticationPrincipal Jwt jwt,
+            @Parameter(
+                    description = "Unique transaction request identifier",
+                    required = true,
+                    example = "550e8400-e29b-41d4-a716-446655440000"
+            )
             @RequestHeader(
                     value = "Idempotency-Key",
                     required = false

@@ -105,3 +105,20 @@ app:
 
     groups:
       transaction-summary: ${KAFKA_SUMMARY_GROUP_ID}
+
+springdoc:
+  show-actuator: true
+
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: method
+    display-request-duration: true
+    persist-authorization: false
+    disable-swagger-default-url: true
+    doc-expansion: list

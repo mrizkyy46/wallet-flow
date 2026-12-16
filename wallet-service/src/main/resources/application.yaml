@@ -92,3 +92,18 @@ app:
   outbox:
     poll-interval: ${OUTBOX_POLL_INTERVAL:2000}
     max-retry: ${OUTBOX_MAX_RETRY:5}
+
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: method
+    display-request-duration: true
+    persist-authorization: false
+    disable-swagger-default-url: true
+    doc-expansion: list
